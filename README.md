@@ -310,4 +310,17 @@ Este proyecto cierra la serie de **21 proyectos** que cubre:
 | 21 | [ecommerce-observability](https://github.com/crishof/ecommerce-observability) ← *este proyecto* | Observabilidad con Grafana LGTM stack |
 
 ---
+## Estado del proyecto
+- ✅ Build: 10 JARs BUILD SUCCESS, tests verdes con constructores actualizados para inyectar BusinessMetrics
+- ✅ Stack levantado y verificado en vivo con 22/23 containers UP (los 15 del stack de negocio + Prometheus, Loki, Promtail, Tempo, OTel Collector, Grafana)
+- ✅ Prometheus scrapeando 8/9 targets (6 servicios + otel-collector + prometheus)
+- ✅ Métricas custom del dominio expuestas y moviéndose: `orders_placed_total`, `orders_by_status`, `saga_completion_duration_seconds`, `payments_succeeded/failed_total`, `stock_reservations_*`, `notifications_sent_total{type}`
+- ✅ Saga verificada: 45 PAID / 11 CANCELLED con métricas consistentes cross-service (payment failed = order cancelled = stock released = cancel notifications)
+- ✅ Loki agregando logs JSON de los 6 servicios con `trace_id` y `correlation_id` embebidos
+- ✅ Tempo recibiendo traces de los 6 servicios (spans HTTP + JDBC + Kafka)
+- ✅ Grafana healthy con 3 datasources (Prometheus/Loki/Tempo) y 3 dashboards auto-provisionados: System Overview, Business Metrics, Saga Explorer
+- ✅ Correlación demostrada en Saga Explorer: filtrar por 1 correlation_id → logs de 4 servicios del camino de la saga
+- ⚠️ Gotcha documentado — traces cross-service por salto (no un único trace end-to-end): el patrón outbox desacopla el hilo publicador del contexto del request. La fila del outbox no persiste el `traceparent`. Correcto y esperado arquitectónicamente
+- 🎯 **Diferencial**: time-to-diagnóstico pasa de minutos-horas (`docker logs` de 6 servicios) a segundos (Grafana Explore con métricas → logs → traces correlacionados por `trace_id`). Cierre del roadmap
+
 _Autor: **Cristian Hoffmann** — Proyecto académico Java 25 / Spring Boot 4.1.0._
