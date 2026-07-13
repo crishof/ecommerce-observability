@@ -1,0 +1,592 @@
+services:
+
+  # ═══ KAFKA (KRaft, listeners dual) ═══
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: ecommerce-obs-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:9097,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9097
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    ports:
+      - "9097:9097"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - ecommerce-obs-net
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: ecommerce-obs-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "true"
+    ports:
+      - "8092:8080"
+    networks:
+      - ecommerce-obs-net
+
+  # ═══ POSTGRESQL: UNA POR SERVICIO ═══
+  postgres-identity:
+    image: postgres:16-alpine
+    container_name: ecommerce-obs-pg-identity
+    environment:
+      POSTGRES_DB: identity_db
+      POSTGRES_USER: identity_user
+      POSTGRES_PASSWORD: identity_pass
+    ports:
+      - "5471:5432"
+    volumes:
+      - pg_identity:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U identity_user -d identity_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecommerce-obs-net
+
+  postgres-catalog:
+    image: postgres:16-alpine
+    container_name: ecommerce-obs-pg-catalog
+    environment:
+      POSTGRES_DB: catalog_db
+      POSTGRES_USER: catalog_user
+      POSTGRES_PASSWORD: catalog_pass
+    ports:
+      - "5472:5432"
+    volumes:
+      - pg_catalog:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalog_user -d catalog_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecommerce-obs-net
+
+  postgres-order:
+    image: postgres:16-alpine
+    container_name: ecommerce-obs-pg-order
+    environment:
+      POSTGRES_DB: order_db
+      POSTGRES_USER: order_user
+      POSTGRES_PASSWORD: order_pass
+    ports:
+      - "5473:5432"
+    volumes:
+      - pg_order:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U order_user -d order_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecommerce-obs-net
+
+  postgres-payment:
+    image: postgres:16-alpine
+    container_name: ecommerce-obs-pg-payment
+    environment:
+      POSTGRES_DB: payment_db
+      POSTGRES_USER: payment_user
+      POSTGRES_PASSWORD: payment_pass
+    ports:
+      - "5474:5432"
+    volumes:
+      - pg_payment:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payment_user -d payment_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecommerce-obs-net
+
+  postgres-inventory:
+    image: postgres:16-alpine
+    container_name: ecommerce-obs-pg-inventory
+    environment:
+      POSTGRES_DB: inventory_db
+      POSTGRES_USER: inventory_user
+      POSTGRES_PASSWORD: inventory_pass
+    ports:
+      - "5475:5432"
+    volumes:
+      - pg_inventory:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inventory_user -d inventory_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecommerce-obs-net
+
+  postgres-notification:
+    image: postgres:16-alpine
+    container_name: ecommerce-obs-pg-notification
+    environment:
+      POSTGRES_DB: notification_db
+      POSTGRES_USER: notification_user
+      POSTGRES_PASSWORD: notification_pass
+    ports:
+      - "5476:5432"
+    volumes:
+      - pg_notification:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notification_user -d notification_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecommerce-obs-net
+
+  # ═══ INFRAESTRUCTURA SPRING CLOUD ═══
+  config-server:
+    build:
+      context: ./infra/config-server
+      dockerfile: Dockerfile
+    container_name: ecommerce-obs-config-server
+    ports:
+      - "8890:8890"
+    volumes:
+      - ./config-repo:/config-repo:ro
+    environment:
+      CONFIG_REPO_LOCATION: file:/config-repo
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:8890/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    networks:
+      - ecommerce-obs-net
+
+  discovery-server:
+    build:
+      context: ./infra/discovery-server
+      dockerfile: Dockerfile
+    container_name: ecommerce-obs-eureka
+    depends_on:
+      config-server:
+        condition: service_healthy
+    ports:
+      - "8763:8763"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:8763/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    networks:
+      - ecommerce-obs-net
+
+  api-gateway:
+    build:
+      context: ./infra/api-gateway
+      dockerfile: Dockerfile
+    container_name: ecommerce-obs-gateway
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8890
+      EUREKA_URL: http://discovery-server:8763/eureka
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_SERVICE_NAME: api-gateway
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_TRACES_EXPORTER: otlp
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+      JAVA_TOOL_OPTIONS: "-javaagent:/otel/javaagent.jar"
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./observability/agents/opentelemetry-javaagent.jar:/otel/javaagent.jar:ro
+    labels:
+      logging: "promtail"
+      service: "api-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:8080/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    networks:
+      - ecommerce-obs-net
+
+  # ═══ SERVICIOS DE NEGOCIO (instrumentados con OTel + Micrometer) ═══
+  identity-service:
+    build:
+      context: ./services/identity-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-obs-identity
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      postgres-identity:
+        condition: service_healthy
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8890
+      EUREKA_URL: http://discovery-server:8763/eureka
+      DB_HOST_IDENTITY: postgres-identity
+      DB_PORT_IDENTITY: 5432
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_SERVICE_NAME: identity-service
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_TRACES_EXPORTER: otlp
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+      JAVA_TOOL_OPTIONS: "-javaagent:/otel/javaagent.jar"
+    ports:
+      - "8081:8081"
+    volumes:
+      - ./observability/agents/opentelemetry-javaagent.jar:/otel/javaagent.jar:ro
+    labels:
+      logging: "promtail"
+      service: "identity-service"
+    networks:
+      - ecommerce-obs-net
+
+  catalog-service:
+    build:
+      context: ./services/catalog-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-obs-catalog
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      postgres-catalog:
+        condition: service_healthy
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8890
+      EUREKA_URL: http://discovery-server:8763/eureka
+      DB_HOST_CATALOG: postgres-catalog
+      DB_PORT_CATALOG: 5432
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_SERVICE_NAME: catalog-service
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_TRACES_EXPORTER: otlp
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+      JAVA_TOOL_OPTIONS: "-javaagent:/otel/javaagent.jar"
+    ports:
+      - "8082:8082"
+    volumes:
+      - ./observability/agents/opentelemetry-javaagent.jar:/otel/javaagent.jar:ro
+    labels:
+      logging: "promtail"
+      service: "catalog-service"
+    networks:
+      - ecommerce-obs-net
+
+  order-service:
+    build:
+      context: ./services/order-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-obs-order
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      postgres-order:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      identity-service:
+        condition: service_started
+      catalog-service:
+        condition: service_started
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8890
+      EUREKA_URL: http://discovery-server:8763/eureka
+      DB_HOST_ORDER: postgres-order
+      DB_PORT_ORDER: 5432
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_SERVICE_NAME: order-service
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_TRACES_EXPORTER: otlp
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+      JAVA_TOOL_OPTIONS: "-javaagent:/otel/javaagent.jar"
+    ports:
+      - "8083:8083"
+    volumes:
+      - ./observability/agents/opentelemetry-javaagent.jar:/otel/javaagent.jar:ro
+    labels:
+      logging: "promtail"
+      service: "order-service"
+    networks:
+      - ecommerce-obs-net
+
+  payment-service:
+    build:
+      context: ./services/payment-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-obs-payment
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      postgres-payment:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8890
+      EUREKA_URL: http://discovery-server:8763/eureka
+      DB_HOST_PAYMENT: postgres-payment
+      DB_PORT_PAYMENT: 5432
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_SERVICE_NAME: payment-service
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_TRACES_EXPORTER: otlp
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+      JAVA_TOOL_OPTIONS: "-javaagent:/otel/javaagent.jar"
+    ports:
+      - "8084:8084"
+    volumes:
+      - ./observability/agents/opentelemetry-javaagent.jar:/otel/javaagent.jar:ro
+    labels:
+      logging: "promtail"
+      service: "payment-service"
+    networks:
+      - ecommerce-obs-net
+
+  inventory-service:
+    build:
+      context: ./services/inventory-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-obs-inventory
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      postgres-inventory:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8890
+      EUREKA_URL: http://discovery-server:8763/eureka
+      DB_HOST_INVENTORY: postgres-inventory
+      DB_PORT_INVENTORY: 5432
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_SERVICE_NAME: inventory-service
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_TRACES_EXPORTER: otlp
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+      JAVA_TOOL_OPTIONS: "-javaagent:/otel/javaagent.jar"
+    ports:
+      - "8085:8085"
+    volumes:
+      - ./observability/agents/opentelemetry-javaagent.jar:/otel/javaagent.jar:ro
+    labels:
+      logging: "promtail"
+      service: "inventory-service"
+    networks:
+      - ecommerce-obs-net
+
+  notification-service:
+    build:
+      context: ./services/notification-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-obs-notification
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      postgres-notification:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8890
+      EUREKA_URL: http://discovery-server:8763/eureka
+      DB_HOST_NOTIFICATION: postgres-notification
+      DB_PORT_NOTIFICATION: 5432
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_PROFILES_ACTIVE: docker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_SERVICE_NAME: notification-service
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_TRACES_EXPORTER: otlp
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+      JAVA_TOOL_OPTIONS: "-javaagent:/otel/javaagent.jar"
+    ports:
+      - "8086:8086"
+    volumes:
+      - ./observability/agents/opentelemetry-javaagent.jar:/otel/javaagent.jar:ro
+    labels:
+      logging: "promtail"
+      service: "notification-service"
+    networks:
+      - ecommerce-obs-net
+
+  # ═══════════════════════════════════════════════════════════
+  # OBSERVABILITY STACK — Grafana LGTM
+  # ═══════════════════════════════════════════════════════════
+
+  # ═══ [1] PROMETHEUS — métricas (pull scrape) ═══
+  prometheus:
+    image: prom/prometheus:v2.54.0
+    container_name: ecommerce-obs-prometheus
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=7d'
+      - '--web.enable-lifecycle'
+      - '--web.enable-remote-write-receiver'
+    ports:
+      - "9090:9090"
+    networks:
+      - ecommerce-obs-net
+
+  # ═══ [2] LOKI — agregación de logs ═══
+  loki:
+    image: grafana/loki:3.2.0
+    container_name: ecommerce-obs-loki
+    volumes:
+      - ./observability/loki/loki-config.yml:/etc/loki/local-config.yml:ro
+      - loki_data:/loki
+    command: -config.file=/etc/loki/local-config.yml
+    ports:
+      - "3100:3100"
+    networks:
+      - ecommerce-obs-net
+
+  # ═══ [3] PROMTAIL — lee containers Docker y envía a Loki ═══
+  promtail:
+    image: grafana/promtail:3.2.0
+    container_name: ecommerce-obs-promtail
+    depends_on:
+      - loki
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./observability/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+    command: -config.file=/etc/promtail/config.yml
+    networks:
+      - ecommerce-obs-net
+
+  # ═══ [4] TEMPO — distributed tracing ═══
+  tempo:
+    image: grafana/tempo:2.6.0
+    container_name: ecommerce-obs-tempo
+    user: root
+    volumes:
+      - ./observability/tempo/tempo-config.yml:/etc/tempo.yml:ro
+      - tempo_data:/tmp/tempo
+    command: -config.file=/etc/tempo.yml
+    ports:
+      - "3200:3200"    # UI
+      - "9411:9411"    # Zipkin ingest
+      - "14268:14268"  # Jaeger ingest
+    networks:
+      - ecommerce-obs-net
+
+  # ═══ [5] OPENTELEMETRY COLLECTOR — broker de traces ═══
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.109.0
+    container_name: ecommerce-obs-otel-collector
+    depends_on:
+      - tempo
+      - prometheus
+    volumes:
+      - ./observability/otel-collector/otel-collector-config.yml:/etc/otelcol-contrib/config.yaml:ro
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    ports:
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP
+      - "8888:8888"    # métricas del propio collector
+    networks:
+      - ecommerce-obs-net
+
+  # ═══ [6] GRAFANA — UI unificada ═══
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: ecommerce-obs-grafana
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+    volumes:
+      - ./observability/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3000:3000"
+    networks:
+      - ecommerce-obs-net
+
+networks:
+  ecommerce-obs-net:
+    driver: bridge
+
+volumes:
+  pg_identity:
+  pg_catalog:
+  pg_order:
+  pg_payment:
+  pg_inventory:
+  pg_notification:
+  prometheus_data:
+  loki_data:
+  tempo_data:
+  grafana_data:

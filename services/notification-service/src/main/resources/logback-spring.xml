@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+
+    <springProperty name="serviceName" source="spring.application.name" defaultValue="unknown"/>
+
+    <!-- Consola con formato humano para dev local (perfil !docker) -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss} [%thread] [%X{traceId:-},%X{spanId:-}] [%X{correlationId:-}] %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Consola con formato JSON para producción / scrape de Promtail (perfil docker) -->
+    <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LoggingEventCompositeJsonEncoder">
+            <providers>
+                <timestamp/>
+                <version/>
+                <logLevel/>
+                <threadName/>
+                <loggerName/>
+                <message/>
+                <arguments/>
+                <stackTrace/>
+                <!--
+                    <mdc/> vuelca las claves que inyecta el OpenTelemetry Java
+                    agent: trace_id, span_id, trace_flags (snake_case) + el
+                    correlationId de nuestro interceptor. No re-escribimos
+                    trace_id/span_id en el <pattern> siguiente para no pisar los
+                    valores reales del agent con un %X{traceId} vacío.
+                -->
+                <mdc/>
+                <pattern>
+                    <pattern>
+                        {
+                          "service": "${serviceName}",
+                          "correlation_id": "%X{correlationId:-}"
+                        }
+                    </pattern>
+                </pattern>
+            </providers>
+        </encoder>
+    </appender>
+
+    <springProfile name="!docker">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="docker">
+        <root level="INFO">
+            <appender-ref ref="JSON_CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <logger name="com.crishof.ecommerce" level="INFO"/>
+    <logger name="org.springframework.kafka" level="WARN"/>
+</configuration>
